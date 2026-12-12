@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no" />
+  <title>Apex Grand Prix</title>
+  <style>
+    *{box-sizing:border-box} html,body{margin:0;width:100%;height:100%;overflow:hidden;background:#111;font-family:Inter,Arial,sans-serif;color:#fff;touch-action:none}
+    canvas{display:block;width:100%;height:100%}
+    #hud{position:absolute;inset:0;pointer-events:none}.topbar{height:78px;display:flex;align-items:flex-start;justify-content:space-between;padding:18px 24px;background:linear-gradient(180deg,rgba(7,10,14,.78),transparent)}
+    .lap{font-weight:900;font-size:13px;text-transform:uppercase;letter-spacing:1.6px}.lap b{display:block;font-size:28px;letter-spacing:0}.position{margin-left:14px;text-align:right}.position b{font-size:34px}.position span{font-size:11px;letter-spacing:1.5px}
+    #timer{position:absolute;top:82px;left:24px;font-size:13px;font-weight:800;font-variant-numeric:tabular-nums}.speed{position:absolute;right:24px;bottom:25px;text-align:right}.speed b{display:block;font-size:48px;line-height:.9;font-style:italic}.speed span{font-size:11px;font-weight:800;letter-spacing:2px}.gear{position:absolute;right:118px;bottom:32px;font-size:24px;font-weight:900;color:#ff2b3d}
+    #minimap{position:absolute;right:24px;top:90px;width:170px;height:105px}.mmline{fill:none;stroke:rgba(255,255,255,.5);stroke-width:7;stroke-linecap:round}.mmdot{fill:#fff}.mmplayer{fill:#ff273c}
+    #countdown{position:absolute;left:50%;top:42%;transform:translate(-50%,-50%);font-size:110px;font-weight:950;font-style:italic;text-shadow:0 8px 28px #000}
+    #controls{position:absolute;inset:auto 0 18px 0;display:none;justify-content:space-between;padding:0 18px;pointer-events:none}.pedals,.steer{display:flex;gap:10px}.control{pointer-events:auto;width:68px;height:68px;border:2px solid rgba(255,255,255,.55);border-radius:50%;background:rgba(10,14,20,.45);backdrop-filter:blur(8px);display:grid;place-items:center;font-size:25px;font-weight:900;user-select:none}.control.active{background:rgba(255,39,60,.7);border-color:#fff}
+    #start{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);text-align:center;background:rgba(8,11,15,.88);border:1px solid rgba(255,255,255,.13);border-radius:18px;padding:26px 38px;box-shadow:0 20px 80px #000}.brand{font-size:12px;color:#ff3042;font-weight:900;letter-spacing:4px}.title{font-size:38px;font-weight:950;font-style:italic;margin:7px 0 18px}button{border:0;border-radius:8px;background:#ef2538;color:#fff;padding:14px 28px;font-weight:900;letter-spacing:1px;cursor:pointer}button:hover{background:#ff4051}.hidden{display:none!important}
+    @media(pointer:coarse),(max-width:760px){#controls{display:flex}.topbar{padding:12px 14px}.speed{bottom:105px}.gear{right:112px;bottom:112px}#timer{top:64px;left:14px}#minimap{top:64px;right:14px;width:125px;height:78px}.topbar{height:56px}.position b{font-size:26px}.speed b{font-size:38px}}
+  </style>
+</head>
+<body>
+<canvas id="game"></canvas>
+<div id="hud">
+  <div class="topbar"><div class="lap">LAP <b><span id="lap">1</span>/3</b></div><div class="position"><b><span id="pos">1</span><small>ST</small></b><br><span>POSITION</span></div></div>
+  <div id="timer">00:00.000</div>
+  <svg id="minimap" viewBox="0 0 170 105"><path class="mmline" d="M18 73 C30 20 76 12 112 27 C145 40 151 70 125 78 C95 88 63 86 18 73"/><circle id="dot" class="mmplayer" r="5" cx="18" cy="73"/><circle class="mmdot" r="3" cx="70" cy="24"/><circle class="mmdot" r="3" cx="136" cy="49"/></svg>
+  <div class="gear" id="gear">1</div><div class="speed"><b id="speed">000</b><span>KM/H</span></div>
+  <div id="countdown"></div>
+  <div id="start"><div class="brand">APEX GRAND PRIX</div><div class="title">NEON CIRCUIT</div><button id="startBtn">START RACE</button></div>
+  <div id="controls"><div class="steer"><div class="control" data-key="ArrowLeft">◀</div><div class="control" data-key="ArrowRight">▶</div></div><div class="pedals"><div class="control" data-key="ArrowDown">▼</div><div class="control" data-key="ArrowUp">▲</div></div></div>
+</div>
+<script>
+const canvas=document.getElementById('game'),ctx=canvas.getContext('2d');let W,H,dpr;
+function resize(){dpr=Math.min(devicePixelRatio||1,2);W=innerWidth;H=innerHeight;canvas.width=W*dpr;canvas.height=H*dpr;canvas.style.width=W+'px';canvas.style.height=H+'px';ctx.setTransform(dpr,0,0,dpr,0,0)}addEventListener('resize',resize);resize();
+const keys={};addEventListener('keydown',e=>{keys[e.key]=true;if(['ArrowUp','ArrowDown','ArrowLeft','ArrowRight',' '].includes(e.key))e.preventEvent?.()});addEventListener('keyup',e=>keys[e.key]=false);
+let state='menu',speed=0,steer=0,lap=1,lapProgress=0,raceTime=0,last=performance.now(),countStart=0,completed=false;
+const cars=[];for(let i=0;i<7;i++)cars.push({t:-.015-i*.035,speed:.018+Math.random()*0.006,lane:(i%2?1:-1)*(18+i*5),color:['#f2f2f2','#ffb000','#00a4cc','#8b45ff','#222','#ef2b3d','#0f8f57'][i]});
+function project(x,y,z,cameraX){const horizon=H*.38;const depth=Math.max(.08,1-z/1600);const sx=W/2+(x-cameraX)*depth*H*.014;const sy=horizon+(1-depth)*H*.82;const scale=depth*H*.0012;return[sx,sy,scale]}
+function trackX(z){return Math.sin(z*.003)*95+Math.sin(z*.0073)*38}
+function worldToScreen(x,z,camZ,cameraX){let dz=z-camZ;if(dz<0)dz+=1600;return project(x,dz,cameraX)}
+function startRace(){document.getElementById('start').classList.add('hidden');state='count';countStart=performance.now();lap=1;lapProgress=0;speed=0;raceTime=0;completed=false}
+document.getElementById('startBtn').onclick=startRace;
+function roadPolygon(z1,z2){const camZ=0;let x1=trackX(z1),x2=trackX(z2);let p1=project(x1,z1,camZ),p2=project(x2,z2,camZ);}
+function drawRoad(){const horizon=H*.38,base=H*.92;ctx.fillStyle='#2a3a24';ctx.fillRect(0,0,W,H);
+ // sky
+let sky=ctx.createLinearGradient(0,0,0,horizon);sky.addColorStop(0,'#76b6dc');sky.addColorStop(1,'#dceefa');ctx.fillStyle=sky;ctx.fillRect(0,0,W,horizon);
+ // mountains
+ctx.fillStyle='#dbe0df';ctx.beginPath();ctx.moveTo(0,horizon);for(let x=0;x<=W;x+=60){ctx.lineTo(x,horizon-70-Math.sin(x*.013)*30-Math.random()*4)}ctx.lineTo(W,horizon);ctx.fill();
+ // stands/buildings
+for(let i=-5;i<12;i++){let x=i*W/7-trackX(0)%140;ctx.fillStyle=i%3?'#e4e4e0':'#ccd0d1';ctx.fillRect(x,horizon-38,110,38);ctx.fillStyle='#4a4a48';ctx.fillRect(x+8,horizon-30,12,8);ctx.fillRect(x+32,horizon-30,12,8)}
+ // road strips in depth
+for(let i=0;i<160;i++){const z1=i*10,z2=(i+1)*10;const d1=1-z1/1600,d2=1-z2/1600;if(d1<0.02||d2<0)continue;const y1=horizon+(1-d1)*H*.82,y2=horizon+(1-d2)*H*.82;const w1=Math.max(2,d1*H*.58),w2=Math.max(2,d2*H*.58);const cx1=W/2+(trackX(z1+lapProgress*1600)-trackX(lapProgress*1600))*d1*H*.014,cx2=W/2+(trackX(z2+lapProgress*1600)-trackX(lapProgress*1600))*d2*H*.014;
+  ctx.fillStyle=(Math.floor((z1+lapProgress*1600)/40)%2)?'#26292c':'#303337';ctx.beginPath();ctx.moveTo(cx1-w1,y1);ctx.lineTo(cx1+w1,y1);ctx.lineTo(cx2+w2,y2);ctx.lineTo(cx2-w2,y2);ctx.fill();
+  // curbs
+ if(i%4<2){ctx.fillStyle='#ed1c24';ctx.beginPath();ctx.moveTo(cx1-w1*1.07,y1);ctx.lineTo(cx1-w1,y1);ctx.lineTo(cx2-w2,y2);ctx.lineTo(cx2-w2*1.07,y2);ctx.fill();ctx.fillStyle='#ececec';ctx.beginPath();ctx.moveTo(cx1+w1,y1);ctx.lineTo(cx1+w1*1.07,y1);ctx.lineTo(cx2+w2*1.07,y2);ctx.lineTo(cx2+w2,y2);ctx.fill();}}
+}
+function drawCar(x,y,scale,color,player=false){ctx.save();ctx.translate(x,y);ctx.scale(scale,scale);ctx.shadowColor='rgba(0,0,0,.45)';ctx.shadowBlur=18*scale;ctx.fillStyle='#111';ctx.fillRect(-38,-8,76,20);ctx.fillStyle=color;ctx.beginPath();ctx.moveTo(-38,-8);ctx.lineTo(-28,-35);ctx.lineTo(18,-42);ctx.lineTo(38,-10);ctx.lineTo(32,8);ctx.lineTo(-32,8);ctx.closePath();ctx.fill();ctx.fillStyle='#b9c8d1';ctx.beginPath();ctx.moveTo(-17,-34);ctx.lineTo(12,-38);ctx.lineTo(20,-17);ctx.lineTo(-20,-16);ctx.closePath();ctx.fill();ctx.fillStyle='#111';ctx.fillRect(-42,-14,12,24);ctx.fillRect(30,-14,12,24);ctx.fillStyle=player?'#ff273c':'#555';ctx.fillRect(-34,-38,68,5);ctx.restore()}
+function update(dt){if(state==='count'){const n=4-Math.floor((performance.now()-countStart)/1000);document.getElementById('countdown').textContent=n>0?n:'';if(n<=0){state='race';document.getElementById('countdown').textContent='GO';setTimeout(()=>document.getElementById('countdown').textContent='',500)}}if(state==='race'||state==='count'){const accel=keys.ArrowUp||keys.w;const brake=keys.ArrowDown||keys.s;if(accel)speed+=90*dt;else speed-=18*dt;if(brake)speed-=150*dt;speed=Math.max(0,Math.min(335,speed));steer*=.78;const turn=(keys.ArrowLeft||keys.a?-1:0)+(keys.ArrowRight||keys.d?1:0);steer+=turn*.12;steer=Math.max(-1,Math.min(1,steer));lapProgress+=(speed/335)*dt*.105;if(lapProgress>=1){lapProgress-=1;lap++;if(lap>3){completed=true;state='finish'}}raceTime+=dt}}
+function finishText(){return `<div class="brand">RACE COMPLETE</div><div class="title">${raceTime<75?'PODIUM FINISH':'FINISH'}</div><button id="again">RACE AGAIN</button>`}
+function render(){ctx.clearRect(0,0,W,H);drawRoad();
+ // opponent cars
+ const baseZ=(lapProgress*1600)%1600;cars.forEach(c=>{let t=(c.t+baseZ/1600)%1;if(t<.08)return;let z=t*1600;let dz=z-baseZ;if(dz<0)dz+=1600;if(dz<20||dz>1450)return;let d=1-dz/1600;let sx=W/2+(trackX(baseZ+dz)-trackX(baseZ)-steer*35+c.lane)*d*H*.014;let sy=H*.38+(1-d)*H*.82;let sc=Math.max(.12,d*.9);drawCar(sx,sy,sc,c.color,false)});
+ drawCar(W/2-steer*34,H*.79,Math.max(.75,W/900),'#ef2538',true);
+ document.getElementById('speed').textContent=String(Math.round(speed)).padStart(3,'0');document.getElementById('lap').textContent=Math.min(lap,3);document.getElementById('gear').textContent=Math.min(6,Math.floor(speed/55)+1);document.getElementById('timer').textContent=formatTime(raceTime);const mm=document.getElementById('dot');mm.setAttribute('cx',18+lapProgress*115);mm.setAttribute('cy',73-Math.sin(lapProgress*Math.PI*2)*35);
+ if(completed){const s=document.getElementById('start');s.innerHTML=finishText();s.classList.remove('hidden');document.getElementById('again').onclick=startRace;completed=false}}
+function formatTime(t){const m=Math.floor(t/60),s=Math.floor(t%60),ms=Math.floor((t%1)*1000);return String(m).padStart(2,'0')+':'+String(s).padStart(2,'0')+'.'+String(ms).padStart(3,'0')}
+function loop(now){const dt=Math.min(.033,(now-last)/1000);last=now;if(state!=='menu')update(dt);render();requestAnimationFrame(loop)}requestAnimationFrame(loop);
+for(const el of document.querySelectorAll('.control')){const key=el.dataset.key;const on=e=>{e.preventDefault();keys[key]=true;el.classList.add('active')};const off=e=>{e.preventDefault();keys[key]=false;el.classList.remove('active')};el.addEventListener('pointerdown',on);el.addEventListener('pointerup',off);el.addEventListener('pointercancel',off);el.addEventListener('pointerleave',off)}
+</script>
+</body>
+</html>
